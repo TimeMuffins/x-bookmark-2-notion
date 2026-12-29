@@ -78,9 +78,9 @@ function setup() {
   m.login=async()=>{const {state,Cookie}=await m.connect();const r=await m.get('/callback?code=c&state='+state,{Cookie});assert.equal(r.status,200)};
   // Signed in, with every current bookmark already imported.
   m.ready=async list=>{await m.login();m.bookmarks=list;await m.all();m.created.length=0;m.saved=new Set(list)};
-  // One scheduled batch: six runs, five minutes apart. Then wait for the next one.
-  m.batch=async()=>{for(let i=0;i<6;i++){m.calls=0;await worker.scheduled(null,env);assert.ok(m.calls<=50,'Workers Free limit: '+m.calls);now+=300000}now+=19800000};
-  m.all=async()=>{for(let i=0;i<20;i++){await m.batch();if((await m.text('status')).includes('Everything is imported'))return}assert.fail('Import did not finish')};
+  // One scheduled run, then an hour's wait.
+  m.run=async()=>{m.calls=0;await worker.scheduled(null,env);assert.ok(m.calls<=50,'Workers Free limit: '+m.calls);now+=3600000};
+  m.all=async()=>{for(let i=0;i<40;i++){await m.run();if((await m.text('status')).includes('Everything is imported'))return}assert.fail('Import did not finish')};
   m.hold=()=>sql.prepare("INSERT OR REPLACE INTO kv VALUES ('lock',?)").run(String(now));
   m.free_lock=()=>sql.prepare("DELETE FROM kv WHERE k='lock'").run();
   return m;
@@ -129,37 +129,46 @@ globalThis.setTimeout=(fn,ms,...a)=>realTimeout(fn,ms===400||ms===1000?0:ms,...a
   assert.equal(m.sql.prepare("SELECT count(*) n FROM kv WHERE k='lock'").get().n,0);
 }
 const list=(top,length)=>Array.from({length},(_,i)=>String(top-i));
-{ // The first sync starts importing older bookmarks at once. A batch holds 50.
-  const m=setup();await m.login();m.bookmarks=list(1120,120);
-  await m.batch();assert.deepEqual(m.ids(),m.bookmarks.slice(0,50));
-  assert.match(await m.text('status'),/Saved 0 new posts and 50 older bookmarks in this batch\. The next sync continues\./);
+{ // The first run starts importing older bookmarks at once, 14 at a time.
+  const m=setup();await m.login();m.bookmarks=list(1050,50);
+  await m.run();assert.deepEqual(m.ids(),m.bookmarks.slice(0,14));
+  assert.match(await m.text('status'),/Saved 0 new posts and 14 older bookmarks\. The next run continues\./);
   assert.ok(m.created.every(b=>b.properties.Historical.checkbox&&b.properties.Read.checkbox));
   assert.equal(m.created[0].properties.Author.rich_text[0].text.content,'Writer');
-  await m.batch();assert.equal(m.created.length,100);
-  await m.batch();assert.deepEqual(m.ids(),m.bookmarks);
-  assert.match(await m.text('status'),/and 20 older .*Everything is imported/);
-  // Once everything is imported, a scheduled batch costs one read and no pages.
-  m.reads={main:0,history:0};await m.batch();
-  assert.deepEqual(m.reads,{main:1,history:0});assert.equal(m.created.length,120);
+  await m.run();await m.run();assert.equal(m.created.length,42);
+  await m.run();assert.deepEqual(m.ids(),m.bookmarks);
+  assert.match(await m.text('status'),/and 8 older .*Everything is imported/);
+  // Once everything is imported, a run costs one read and no pages.
+  m.reads={main:0,history:0};await m.run();
+  assert.deepEqual(m.reads,{main:1,history:0});assert.equal(m.created.length,50);
 }
-{ // New bookmarks go first and older ones fill the rest of the 50.
+{ // New bookmarks go first and older ones fill the rest of the run.
   const m=setup();await m.login();m.bookmarks=list(1200,200);
-  await m.batch();m.created.length=0;m.saved=new Set(list(1200,50));
+  await m.run();m.created.length=0;m.saved=new Set(list(1200,14));
   const fresh=list(2008,8);m.bookmarks=[...fresh,...m.bookmarks];
-  await m.batch();
+  await m.run();
   assert.deepEqual(m.ids().slice(0,8),[...fresh].reverse());
-  assert.deepEqual(m.ids().slice(8),list(1150,42));
+  assert.deepEqual(m.ids().slice(8),list(1186,6));
   assert.ok(m.created.slice(0,8).every(b=>!b.properties.Read.checkbox&&!b.properties.Historical));
-  assert.match(await m.text('status'),/Saved 8 new posts and 42 older/);
+  assert.match(await m.text('status'),/Saved 8 new posts and 6 older/);
 }
-{ // More than 50 new bookmarks carry over to the next batch, and none are lost.
+{ // New bookmarks that do not fit carry over to the next runs, and none are lost.
   const m=setup();await m.ready(list(1010,10));
   m.bookmarks=[...list(2055,55),...m.bookmarks];
-  await m.batch();assert.equal(m.created.length,50);
-  await m.batch();assert.deepEqual(m.ids(),list(2055,55).reverse());
+  await m.run();assert.equal(m.created.length,14);
+  await m.all();assert.deepEqual(m.ids(),list(2055,55).reverse());
   assert.ok(m.created.every(b=>!b.properties.Read.checkbox));
 }
-{ // The busiest posts still stay inside the call limit, titles included.
+{ // Fourteen posts fit in one run even when each needs a thread search and a title.
+  const m=setup();await m.login();
+  m.env.AI={run:async()=>{m.calls++;return {response:'A guide to fitness tools'}}};
+  m.bookmarks=Array.from({length:60},(_,i)=>String(1900000000000000000n-BigInt(i)));
+  m.extra=id=>({conversation_id:id,public_metrics:{reply_count:3}});
+  // The third run also renews the X sign-in.
+  for(let i=1;i<=3;i++){await m.run();assert.equal(m.created.length,14*i)}
+  assert.equal(m.exchanges,2);
+}
+{ // Posts that need every retry still stay inside the call limit.
   const m=setup();await m.login();let titles=0;
   m.env.AI={run:async()=>{titles++;m.calls++;return {response:'A guide to fitness tools'}}};
   m.bookmarks=Array.from({length:60},(_,i)=>String(1900000000000000000n-BigInt(i)));
@@ -168,7 +177,7 @@ const list=(top,length)=>Array.from({length},(_,i)=>String(top-i));
   m.media=[{media_key:'p',type:'photo',url:'https://pbs.twimg.com/media/Example.jpg'}];
   const extra=m.extra;m.extra=id=>({...extra(id),attachments:{media_keys:['p']}});
   m.reject=(id,b)=>b.properties.Post.title[0].text.content!=='X post '+id;
-  await m.batch();assert.ok(m.created.length>=35,'Saved '+m.created.length);assert.ok(titles>=35);
+  await m.run();assert.ok(m.created.length>=7,'Saved '+m.created.length);assert.ok(titles>=7);
   m.reject=()=>false;await m.all();assert.deepEqual(m.ids(),m.bookmarks);
 }
 { // Titles, media and threads end up on the page.
@@ -195,12 +204,12 @@ const list=(top,length)=>Array.from({length},(_,i)=>String(top-i));
 }
 { // Bookmarking old posts again does not hide new ones.
   const m=setup();await m.ready(['3','2','1']);
-  m.bookmarks=['2','10','3','1'];await m.batch();
-  m.bookmarks=['10','11','2','3','1'];await m.batch();
+  m.bookmarks=['2','10','3','1'];await m.run();
+  m.bookmarks=['10','11','2','3','1'];await m.run();
   assert.deepEqual(m.ids(),['10','11']);
   // The new post can even be pushed onto the next page.
   const n=setup(),base=list(110,10);await n.ready(base);
-  n.bookmarks=[...base.slice(0,9),'200','201',base[9]];await n.batch();
+  n.bookmarks=[...base.slice(0,9),'200','201',base[9]];await n.run();
   assert.deepEqual(n.ids(),['201','200']);
 }
 { // A full page of re-bookmarked posts does not hide a new one on the next page.
@@ -209,16 +218,16 @@ const list=(top,length)=>Array.from({length},(_,i)=>String(top-i));
   for(const [moved,below] of [[mixed,rest],[[...top].reverse(),rest],[rest.slice(0,10),[...top,...rest.slice(10)]]]){
     const m=setup();await m.ready(all);
     // Learn the order of all 30 first, as a long-running checkpoint would.
-    m.bookmarks=all.slice(1);await m.batch();m.bookmarks=all;await m.batch();
+    m.bookmarks=all.slice(1);await m.run();m.bookmarks=all;await m.run();
     m.bookmarks=[...moved,'500',...below];
-    await m.batch();assert.deepEqual(m.ids(),['500']);
-    // The new order is remembered, so a quiet batch is back to one read.
-    m.reads.main=0;await m.batch();assert.equal(m.reads.main,1);
+    await m.run();assert.deepEqual(m.ids(),['500']);
+    // The new order is remembered, so a quiet run is back to one read.
+    m.reads.main=0;await m.run();assert.equal(m.reads.main,1);
   }
 }
 { // Removing bookmarks neither deletes nor imports anything.
   const m=setup(),all=list(140,40);await m.ready(all);
-  m.bookmarks=['500',...all.slice(3)];await m.batch();
+  m.bookmarks=['500',...all.slice(3)];await m.run();
   assert.deepEqual(m.ids(),['500']);
 }
 { // If every known bookmark is gone, the whole list is checked again and nothing is saved twice.
@@ -229,13 +238,13 @@ const list=(top,length)=>Array.from({length},(_,i)=>String(top-i));
 }
 { // The rescan button finds posts missing in Notion.
   const m=setup(),all=list(1060,60);await m.ready(all);m.saved.delete('1005');
-  await m.batch();assert.deepEqual(m.ids(),[]);
+  await m.run();assert.deepEqual(m.ids(),[]);
   assert.match(await m.text('rescan'),/all bookmarks again/);
   await m.all();assert.deepEqual(m.ids(),['1005']);
 }
 { // An expired page link restarts the older import without duplicates.
-  const m=setup();await m.login();m.bookmarks=list(1080,80);await m.batch();
-  m.expired=true;await m.batch();assert.match(await m.text('status'),/paused: api\.x\.com HTTP 400/);
+  const m=setup();await m.login();m.bookmarks=list(1080,80);await m.run();
+  m.expired=true;await m.run();assert.match(await m.text('status'),/paused: api\.x\.com HTTP 400/);
   await m.all();assert.deepEqual([...m.ids()].sort(),[...m.bookmarks].sort());
 }
 { // An interrupted run neither loses nor repeats posts.
@@ -263,11 +272,11 @@ const list=(top,length)=>Array.from({length},(_,i)=>String(top-i));
   m.errors=()=>[{resource_type:'tweet',type:'https://api.twitter.com/2/problems/resource-not-found'}];
   assert.match(await m.text('sync'),/Saved 1 /);
 }
-{ // A bad page of older bookmarks is read once per batch and does not hold up new ones.
+{ // A bad page of older bookmarks is read once per run and does not hold up new ones.
   const m=setup();await m.login();m.bookmarks=list(1040,40);
   await worker.scheduled(null,m.env);const before=m.created.length;now+=21600000;
   m.bookmarks=['2000',...m.bookmarks];m.errors=kind=>kind==='history'?[{}]:undefined;m.reads.history=0;
-  await m.batch();assert.equal(m.reads.history,1);assert.ok(m.ids().includes('2000')&&m.created.length>before);
+  await m.run();assert.equal(m.reads.history,1);assert.ok(m.ids().includes('2000')&&m.created.length>before);
   m.errors=()=>undefined;await m.all();assert.equal(new Set(m.ids()).size,41);assert.equal(m.created.length,41);
 }
 { // A missing Historical property is caught at setup.
@@ -278,7 +287,7 @@ const list=(top,length)=>Array.from({length},(_,i)=>String(top-i));
   const m=setup();await m.ready(['1']);
   m.postText=()=>'あ'.repeat(84)+'😀'+'い'.repeat(10);
   m.reject=(id,b)=>!b.properties.Post.title[0].text.content.isWellFormed();
-  m.bookmarks=['2','1'];assert.match(await m.text('sync'),/Saved 1 new posts and 0 older bookmarks in this batch\. Everything is imported\.$/);
+  m.bookmarks=['2','1'];assert.match(await m.text('sync'),/Saved 1 new posts and 0 older bookmarks\. Everything is imported\.$/);
   assert.ok(page({id:'1',text:m.postText()}).properties.Post.title[0].text.content.isWellFormed());
 }
 { // Work already started is handed to waitUntil, so a disconnect does not drop it at once.

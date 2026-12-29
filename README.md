@@ -1,6 +1,6 @@
 # X Bookmark Inbox
 
-Bookmark a post privately on X and read it later in Notion. A Cloudflare Worker syncs four times a day, 50 posts at a time: new bookmarks first, then older ones until all are imported. Likes and replies do not trigger imports.
+Bookmark a post privately on X and read it later in Notion. A Cloudflare Worker runs every hour and saves up to 14 posts: new bookmarks first, then older ones until all are imported. Likes and replies do not trigger imports.
 
 To run your own, start with [Set up your own copy](#set-up-your-own-copy).
 
@@ -25,7 +25,7 @@ flowchart LR
 | Browse everything | **Reading list** includes new and historical posts. **Gallery** shows covers and **By topic** groups posts by tag. |
 | Check the latest sync | Open the Worker homepage, enter `ADMIN_KEY` and select **Status**. This reads the stored result without starting a sync. |
 
-**Schedule** — midnight, 6 AM, noon and 6 PM IST (Asia/Kolkata). Each sync is six short runs, five minutes apart, that share one batch of 50 posts. This keeps every run inside the limits of the Cloudflare Workers Free plan. Runs with nothing left to do stop at once. The UTC schedule is in [wrangler.jsonc](wrangler.jsonc). Scheduled runs need neither the admin key nor a running GitHub Actions job.
+**Schedule** — every hour, on the hour in IST (Asia/Kolkata). A run usually takes about a minute. The UTC schedule is in [wrangler.jsonc](wrangler.jsonc). Scheduled runs need neither the admin key nor a running GitHub Actions job.
 
 ### What gets saved
 
@@ -33,13 +33,23 @@ flowchart LR
 - **Titles and text** — Workers AI generates an English headline from the post, available alt text and a sample of follow-ups. The page body keeps the original text. A short excerpt or media label serves as a fallback title.
 - **Media** — photos and video previews link to X-hosted files. These links may expire. The first image becomes the cover.
 - **Authors and threads** — the Worker looks up each author's name and searches for the author's own replies that connect to the post, up to 100 per conversation. Missing replies, inaccessible posts and API limits can leave gaps.
-- **Older bookmarks** — each batch holds 50 posts. New bookmarks go first and older ones fill the rest, newest first. With 8 new bookmarks, the batch adds 42 older ones. They appear in the same list, marked **Read** and **Historical**, so they stay out of **Inbox**. This continues until X returns no more.
+- **Older bookmarks** — each run saves up to 14 posts. New bookmarks go first and older ones fill the rest, newest first. With 5 new bookmarks, the run adds up to 9 older ones. They appear in the same list, marked **Read** and **Historical**, so they stay out of **Inbox**. This continues until X returns no more.
 
-If more than 50 new bookmarks are waiting, the rest carry over to the next sync.
+If more than 14 new bookmarks are waiting, the rest carry over to the next run.
+
+### Why 14 posts an hour
+
+The Worker is sized for the Cloudflare Workers Free plan. These [limits](https://developers.cloudflare.com/workers/platform/limits/) decide the pace:
+
+| Free plan limit | Effect |
+| --- | --- |
+| 50 outside calls per run | A post usually takes three: finding its thread, writing a title and saving to Notion. Reading bookmarks takes a few more. Posts that need retries take up to five, so a run can save fewer. |
+| 10 ms of computing time per run | Cloudflare tolerates some overruns, but can stop a Worker that exceeds this regularly. Small runs lower that risk. If a run is stopped, a later one continues. |
+| 10,000 Workers AI neurons per day | Enough for roughly 300 titles. After that, posts are saved with the start of their text as the title. |
 
 ## X credits and spending
 
-**Everything the Worker reads from X uses your X credits, and the Worker sets no spending limit of its own.** Set a spending limit under **X Developer Console → Billing → Credits**. A low-balance alert does not stop requests. When credits run out, syncs fail with an `api.x.com` error in **Status** and continue where they stopped once you add credits.
+**Everything the Worker reads from X uses your X credits, and the Worker sets no spending limit of its own.** Set a spending limit under **X Developer Console → Billing → Credits**. A low-balance alert does not stop requests. When credits run out, runs fail with an `api.x.com` error in **Status** and continue where they stopped once you add credits.
 
 The import of older bookmarks is the largest cost, and it happens once. See [running costs](#running-costs).
 
@@ -75,7 +85,7 @@ node --check configure.mjs
 node test.mjs
 ~~~
 
-The tests use fake API responses and in-memory state. They cover sign-in, encryption, locking, batches of new and older bookmarks, the call limit of the Workers Free plan, recovery after interruptions, duplicate detection, titles, tags, media and threads. GitHub Actions runs them on every push and pull request. Live OAuth, billing and scheduling require a separate integration check.
+The tests use fake API responses and in-memory state. They cover sign-in, encryption, locking, new and older bookmarks, the call limit of the Workers Free plan, recovery after interruptions, duplicate detection, titles, tags, media and threads. GitHub Actions runs them on every push and pull request. Live OAuth, billing and scheduling require a separate integration check.
 
 To update Wrangler, run `npm install --save-dev --save-exact wrangler@VERSION` with the desired version and commit both package files.
 
@@ -203,9 +213,9 @@ The first deployment starts when GitHub creates the repository and fails, becaus
 ### 9. Final checks
 
 - [ ] **New bookmark** — bookmark a post on X and select **Sync**. Status counts it as a new post and the page appears in Notion, unread, with its text and source link.
-- [ ] **No duplicates** — select **Sync** again without bookmarking anything. Notion still has one page for that post. Status counts the whole batch, so it can still include the first one.
+- [ ] **No duplicates** — select **Sync** again without bookmarking anything. Status shows "Saved 0 new posts" and Notion still has one page for that post.
 - [ ] **Removal** — remove the bookmark on X and sync again. The Notion page stays.
-- [ ] **Older bookmarks** — after a scheduled sync, up to 50 more posts appear in **Reading list**. When all are in, Status shows "Everything is imported."
+- [ ] **Older bookmarks** — after each scheduled run, up to 14 more posts appear in **Reading list**. When all are in, Status shows "Everything is imported."
 - [ ] **Scheduled sync** — after the next scheduled time, Status shows a newer time without you selecting Sync. Status times are in UTC.
 - [ ] **Spending** — a day later, check X credits and Workers AI usage against [running costs](#running-costs).
 
@@ -215,11 +225,11 @@ Estimates from December 2026 list prices. Check [X pricing](https://docs.x.com/x
 
 | Service | What uses it | Estimate |
 | --- | --- | --- |
-| X, checking | 10 posts and their media, four times a day | About USD 1 to 3 per 30 days. X usually charges once a day for a post it returns again. |
+| X, checking | Your latest 10 bookmarks and their media, every hour | About USD 1 to 3 per 30 days, if X charges once a day for a post it returns again. |
 | X, each saved post | The post (USD 0.001 to 0.005), its author (USD 0.01), each photo or video (USD 0.005) and each post found in its thread (USD 0.005) | Usually USD 0.02 to 0.05. A thread of 100 posts can cost USD 0.50. |
-| X, older bookmarks | One time, at the rate for saved posts | About USD 1 to 2.50 per batch of 50, so up to USD 10 a day while the import runs. For 800 bookmarks, about USD 16 to 40. |
+| X, older bookmarks | One time, at the rate for saved posts | For 800 bookmarks, about USD 16 to 40 over two to three days. |
 | Workers AI | One title per saved post | Usually under 100 neurons each. 10,000 a day are free. If the model is unavailable on your plan, a text excerpt becomes the title. |
-| Cloudflare Workers and D1 | 24 short runs a day | Designed for the Free plan. |
+| Cloudflare Workers and D1 | 24 short runs a day | [Designed for the Free plan](#why-14-posts-an-hour). |
 | Notion and GitHub | Pages, tests and deployments | No extra charge from this project within your plan's limits. |
 
 [X generally charges once per resource per UTC day](https://docs.x.com/x-api/getting-started/pricing#deduplication). The window resets at midnight UTC (5:30 AM IST). Deduplication is best effort, so repeated reads can occasionally incur another charge. Set a spending limit in the X Developer Console.
@@ -239,8 +249,8 @@ Photos and videos stay on X and are linked, not copied. Anyone with access to th
 
 ### Adjust it for your account
 
-- **Schedule** — edit `crons` in [wrangler.jsonc](wrangler.jsonc). Times are in UTC. Keep several runs, a few minutes apart, for each sync. One run saves up to 14 posts.
-- **Batch size** — change `BATCH` in [worker.mjs](worker.mjs). One sync has room for about 80 posts at six runs. More syncs or larger batches spend X credits faster.
+- **Schedule** — edit `crons` in [wrangler.jsonc](wrangler.jsonc). Times are in UTC. More runs import older bookmarks sooner and spend X credits faster.
+- **Posts per run** — on the Workers Paid plan, you can raise `RUN_POSTS` and `RUN_CALLS` in [worker.mjs](worker.mjs). Allow five calls per post, plus 20.
 - **Pausing** — remove the cron from the configuration as well as any active trigger in Cloudflare.
 
 Invocation logs stay off because OAuth callback URLs can include sign-in codes.
@@ -249,8 +259,8 @@ Invocation logs stay off because OAuth callback URLs can include sign-in codes.
 
 - **Sync busy** — another run is still working. Keep the page open during a manual sync. Interrupted work can hold the lock for up to 15 minutes. Check **Status** before retrying.
 - **Missing admin key** — scheduled imports continue. Check the password manager for the original key. Cloudflare hides saved secret values. Keep the existing encryption key intact.
-- **Missing bookmarks** — select **Check all bookmarks again** on the Worker homepage. The next syncs go through your whole list and save what is missing in Notion, marked **Historical**. Saved posts are skipped, but reading the list uses X credits. X decides how far back the list goes. Developers report a limit of about 800 bookmarks, sometimes fewer.
-- **Older bookmarks paused** — X or Notion returned an error. New bookmarks still sync and the import tries again at the next sync.
+- **Missing bookmarks** — select **Check all bookmarks again** on the Worker homepage. The next runs go through your whole list and save what is missing in Notion, marked **Historical**. Saved posts are skipped, but reading the list uses X credits. X decides how far back the list goes. Developers report a limit of about 800 bookmarks, sometimes fewer.
+- **Older bookmarks paused** — X or Notion returned an error. New bookmarks still sync and the import tries again in the next run.
 - **Incomplete X response** — inaccessible or deleted posts may be skipped. Other incomplete responses stop the run, and a later one tries again.
 - **Notion rejects a post** — the Worker can retry without images, then fall back to a link-only page. If that fails, check the integration’s access and database schema.
 - **Authentication errors** — check the OAuth app settings and reconnect the same X account. Keep callback URLs, D1 dumps and secrets out of logs and issues.

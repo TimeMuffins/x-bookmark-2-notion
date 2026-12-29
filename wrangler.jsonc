@@ -17,8 +17,8 @@
   },
   "triggers": {
     "crons": [
-      // Six short runs, five minutes apart, share one batch of 50 posts.
-      "30,35,40,45,50,55 0,6,12,18 * * *"
+      // Every hour, on the hour in IST.
+      "30 * * * *"
     ]
   },
   "observability": {

@@ -1,10 +1,9 @@
 // Single-user Cloudflare Worker. DB = private D1 binding.
 const origin = 'https://your-worker.your-subdomain.workers.dev';
 const source = 'YOUR_NOTION_DATA_SOURCE_ID';
-// One batch per sync: new bookmarks first, then older ones fill the rest.
-const BATCH=50;
-// Workers Free allows 50 outside calls per run, so a batch is spread over several short runs.
-const RUN_CALLS=45, RUN_POSTS=14;
+// Each run saves up to RUN_POSTS posts: new bookmarks first, then older ones fill the rest.
+// Workers Free allows 50 outside calls per run. A post usually takes three: thread, title and saving.
+const RUN_CALLS=50, RUN_POSTS=14;
 const enc = new TextEncoder();
 const busy = 'Sync busy. Try later.';
 const b64 = a => btoa(String.fromCharCode(...new Uint8Array(a))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
@@ -196,17 +195,12 @@ async function unsaved(e,posts) {
   const known=new Set(r.results.map(row=>row.properties['Post ID'].rich_text.map(t=>t.plain_text).join('')));
   return posts.filter(p=>!known.has(p.id));
 }
-// Each call handles part of a batch. Returns null when the current batch is already finished.
-export async function sync(env,db,{manual=false,pause=(ms=400)=>new Promise(r=>setTimeout(r,ms))}={}) {
+export async function sync(env,db,pause=(ms=400)=>new Promise(r=>setTimeout(r,ms))) {
   const e={...env,calls:{left:RUN_CALLS}};
   const t=await db.get('tokens');
   if(!t) return 'Connect X first.';
   // posts: waiting to be saved. cursor and done: progress through older bookmarks.
   const queue=await db.get('queue')||{posts:[],cursor:'',done:false};
-  if(!queue.batch||Date.now()>=queue.batch.until||manual&&!queue.batch.left) queue.batch={until:Date.now()+2700000,left:BATCH,added:0,older:0,links:0};
-  const batch=queue.batch;
-  if(!batch.left) return null;
-
   const token=t.until>Date.now()+90000?t.access:await exchange(e,db,{grant_type:'refresh_token',refresh_token:t.refresh});
   const x=path=>request(e,'https://api.x.com/2/'+path,{headers:{Authorization:'Bearer '+token}});
   const state=await db.get('checkpoint');
@@ -253,11 +247,10 @@ export async function sync(env,db,{manual=false,pause=(ms=400)=>new Promise(r=>s
   await db.set('checkpoint',{uid,ids:[...new Set([...seen,...old])].slice(0,100)});
   queue.posts=await unsaved(e,queue.posts);
 
-  // 2. Fill the rest of the batch with older bookmarks.
-  const room=Math.min(RUN_POSTS,batch.left);
+  // 2. Fill the rest of the run with older bookmarks.
   let paused='';
   try {
-    for(let i=0;i<5&&!queue.done&&queue.posts.length<room;i++) {
+    for(let i=0;i<5&&!queue.done&&queue.posts.length<RUN_POSTS;i++) {
       const {posts,next}=await bookmarks(20,queue.cursor);
       const queued=new Set(queue.posts.map(p=>p.id));
       queue.posts.push(...await unsaved(e,posts.filter(p=>!queued.has(p.id)).map(p=>({...p,historical:true}))));
@@ -265,36 +258,35 @@ export async function sync(env,db,{manual=false,pause=(ms=400)=>new Promise(r=>s
       queue.cursor=next||'';
     }
   } catch(err) {
-    paused=/^(api\.(x|notion)\.com HTTP \d{3}|Incomplete X response)$/.test(err.message)?err.message:'retry next sync';
+    paused=/^(api\.(x|notion)\.com HTTP \d{3}|Incomplete X response)$/.test(err.message)?err.message:'retry next run';
     // X may expire a page link. Start again from the top. Saved posts are skipped.
     if(err.message==='api.x.com HTTP 400')queue.cursor='';
   }
 
   // 3. Save. A post leaves the queue only once it is in Notion.
+  let added=0,older=0,links=0;
   try {
-    await addAuthors(x,queue.posts.slice(0,room).filter(p=>!p.by));
+    await addAuthors(x,queue.posts.slice(0,RUN_POSTS).filter(p=>!p.by));
     // One post needs up to five calls: thread, title and three attempts to save.
-    for(let i=0;i<room&&queue.posts.length&&e.calls.left>=5;i++) {
+    for(let i=0;i<RUN_POSTS&&queue.posts.length&&e.calls.left>=5;i++) {
       const p={...queue.posts[0]};
       await addThread(x,p,pause);
       p.headline=await makeTitle(e,p);
       await pause();
-      if(await savePage(e,p,pause)==='link')batch.links++;
+      if(await savePage(e,p,pause)==='link')links++;
       queue.posts.shift();
-      batch.left--;
-      batch[p.historical?'older':'added']++;
+      if(p.historical)older++;else added++;
     }
-    if(paused||queue.done&&!queue.posts.length)batch.left=0;
   } finally {await db.set('queue',queue)}
-  console.log('Batch',batch.added,'new',batch.older,'older',queue.posts.length,'waiting');
-  return 'Saved '+batch.added+' new posts and '+batch.older+' older bookmarks in this batch.'+(batch.links?' '+batch.links+' saved as links only.':'')+
-    (paused?' Older bookmarks paused: '+paused+'.':queue.done&&!queue.posts.length?' Everything is imported.':batch.left?' More to come.':' The next sync continues.');
+  console.log('Saved',added,'new',older,'older',queue.posts.length,'waiting');
+  return 'Saved '+added+' new posts and '+older+' older bookmarks.'+(links?' '+links+' saved as links only.':'')+
+    (paused?' Older bookmarks paused: '+paused+'.':queue.done&&!queue.posts.length?' Everything is imported.':' The next run continues.');
 }
-async function run(e,db,manual=false) {
+async function run(e,db) {
   return db.lock(async()=>{
     try {
-      const result=await sync(e,db,{manual});
-      if(result) await db.set('status',new Date().toISOString()+' '+result);
+      const result=await sync(e,db);
+      await db.set('status',new Date().toISOString()+' '+result);
       return result;
     } catch(err) {
       const msg=/^(api\.(x|notion)\.com HTTP \d{3}|Incomplete X response)$/.test(err.message)?err.message:'Sync failed. Check credentials, permissions and API limits.';
@@ -339,11 +331,11 @@ export default {
     if(!crypto.subtle.timingSafeEqual(await digest(f.get('key')||''),await digest(e.ADMIN_KEY))) return reply('Denied',403);
     const db=await store(e);
     if(f.get('action')==='status') return reply(await db.get('status')||'No runs yet.');
-    if(f.get('action')==='sync') return reply(await keep(run(e,db,true)));
+    if(f.get('action')==='sync') return reply(await keep(run(e,db)));
     if(f.get('action')==='rescan') return reply(await keep(db.lock(async()=>{
       const queue=await db.get('queue')||{posts:[]};
       await db.set('queue',{posts:queue.posts,cursor:'',done:false});
-      return 'The next syncs go through all bookmarks again.';
+      return 'The next runs go through all bookmarks again.';
     })));
     if(f.get('action')!=='connect') return reply('Unknown action',400);
     const schema=(await notion(e,'data_sources/'+source)).properties;
