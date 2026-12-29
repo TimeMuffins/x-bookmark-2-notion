@@ -128,13 +128,13 @@ You need:
 
 ### 2. Create the Worker and database on Cloudflare
 
-1. Create a Worker named exactly **x-bookmark-inbox** from the Hello World template and deploy it. The first real deployment replaces its code.
-2. Turn on its **workers.dev** address. Save it as `WORKER_ORIGIN`, for example `https://x-bookmark-inbox.your-subdomain.workers.dev`, without a trailing slash.
+1. Create a Worker named exactly **x-bookmark-2-notion** from the Hello World template and deploy it. The first real deployment replaces its code.
+2. Turn on its **workers.dev** address. Save it as `WORKER_ORIGIN`, for example `https://x-bookmark-2-notion.your-subdomain.workers.dev`, without a trailing slash.
 3. Create a D1 database named **x-bookmark-state** and copy its database ID as `D1_DATABASE_ID`. Tables and bindings need no manual setup. The Worker creates its table, and the deployment connects D1 and Workers AI.
 4. Copy your Cloudflare account ID as `CLOUDFLARE_ACCOUNT_ID`.
 5. Under **Manage Account → Account API Tokens**, create a token limited to this one Worker with the **Editor** role. Save it as `CLOUDFLARE_API_TOKEN`. The Worker must exist before you can select it.
 
-Keep the Worker name. Your own subdomain already makes the address unique. A different name or a custom domain also needs changes in `wrangler.jsonc`, `configure.mjs` and `.github/workflows/test.yml`.
+Keep the Worker name. Your own subdomain already makes the address unique. A different name or a custom domain also needs changes in `wrangler.jsonc`, `configure.mjs`, `test.mjs` and `.github/workflows/test.yml`.
 
 ### 3. Create the X app
 

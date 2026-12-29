@@ -304,7 +304,7 @@ const list=(top,length)=>Array.from({length},(_,i)=>String(top-i));
     const base=readFileSync(there('wrangler.jsonc'),'utf8').replace(/("database_id": )"[^"]*"/,'$1"YOUR_D1_DATABASE_ID"');
     writeFileSync(there('wrangler.jsonc'),base);
     const id='11111111-2222-3333-4444-555555555555';
-    const good={WORKER_ORIGIN:'https://x-bookmark-inbox.example.workers.dev',NOTION_SOURCE_ID:'00000000-0000-0000-0000-000000000000',D1_DATABASE_ID:id};
+    const good={WORKER_ORIGIN:'https://x-bookmark-2-notion.example.workers.dev',NOTION_SOURCE_ID:'00000000-0000-0000-0000-000000000000',D1_DATABASE_ID:id};
     const configure=env=>spawnSync(process.execPath,['configure.mjs'],{cwd:dir,env,encoding:'utf8'});
     for(const [bad,message] of [
       [{WORKER_ORIGIN:''},/WORKER_ORIGIN/],[{NOTION_SOURCE_ID:'x'},/NOTION_SOURCE_ID/],[{D1_DATABASE_ID:''},/D1_DATABASE_ID/],

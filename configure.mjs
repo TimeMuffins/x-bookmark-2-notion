@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 // Only non-credential deployment settings belong in the generated files. Both are ignored by git.
 const { WORKER_ORIGIN, NOTION_SOURCE_ID, D1_DATABASE_ID } = process.env;
 const uuid = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-if (!/^https:\/\/x-bookmark-inbox\.[a-z0-9-]+\.workers\.dev$/.test(WORKER_ORIGIN || '')) {
+if (!/^https:\/\/x-bookmark-2-notion\.[a-z0-9-]+\.workers\.dev$/.test(WORKER_ORIGIN || '')) {
   throw new Error('Set WORKER_ORIGIN to the production HTTPS origin without a trailing slash');
 }
 if (!uuid.test(NOTION_SOURCE_ID || '')) {

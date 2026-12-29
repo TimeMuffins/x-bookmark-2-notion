@@ -22,7 +22,7 @@ jobs:
       # Builds the same bundle as the deploy job, with dummy identifiers and no credentials.
       - name: Validate bundle
         env:
-          WORKER_ORIGIN: https://x-bookmark-inbox.example.workers.dev
+          WORKER_ORIGIN: https://x-bookmark-2-notion.example.workers.dev
           NOTION_SOURCE_ID: 00000000-0000-0000-0000-000000000000
           D1_DATABASE_ID: 00000000-0000-0000-0000-000000000000
         run: |
