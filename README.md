@@ -10,7 +10,7 @@ To run your own, start with [Set up your own copy](#set-up-your-own-copy).
 flowchart LR
   GH[GitHub Actions] -->|deploys main| W[Cloudflare Worker]
   C[Schedule or Sync button] -->|starts a sync| W
-  X[X API] -->|bookmarks, media links, threads| W
+  X[X API] -->|bookmarks, authors, media links, threads| W
   W <-->|encrypted tokens and progress| D[(D1 database)]
   W <-->|post text in, title out| AI[Workers AI]
   W -->|creates pages| N[Notion database]
@@ -228,7 +228,7 @@ Estimates from December 2026 list prices. Check [X pricing](https://docs.x.com/x
 | X, checking | Your latest 10 bookmarks and their media, every hour | About USD 1 to 3 per 30 days, if X charges once a day for a post it returns again. |
 | X, each saved post | The post (USD 0.001 to 0.005), its author (USD 0.01), each photo or video (USD 0.005) and each post found in its thread (USD 0.005) | Usually USD 0.02 to 0.05. A thread of 100 posts can cost USD 0.50. |
 | X, older bookmarks | One time, at the rate for saved posts | For 800 bookmarks, about USD 16 to 40 over two to three days. |
-| Workers AI | One title per saved post | Usually under 100 neurons each. 10,000 a day are free. If the model is unavailable on your plan, a text excerpt becomes the title. |
+| Workers AI | One title per saved post | Up to about 35 neurons each. 10,000 a day are free. If the model is unavailable on your plan, a text excerpt becomes the title. |
 | Cloudflare Workers and D1 | 24 short runs a day | [Designed for the Free plan](#why-14-posts-an-hour). |
 | Notion and GitHub | Pages, tests and deployments | No extra charge from this project within your plan's limits. |
 
@@ -250,7 +250,7 @@ Photos and videos stay on X and are linked, not copied. Anyone with access to th
 ### Adjust it for your account
 
 - **Schedule** — edit `crons` in [wrangler.jsonc](wrangler.jsonc). Times are in UTC. More runs import older bookmarks sooner and spend X credits faster.
-- **Posts per run** — on the Workers Paid plan, you can raise `RUN_POSTS` and `RUN_CALLS` in [worker.mjs](worker.mjs). Allow five calls per post, plus 20.
+- **Posts per run** — change `RUN_POSTS` in [worker.mjs](worker.mjs). Lower it if Cloudflare stops runs for using too much computing time. To raise it, you need the Workers Paid plan. Raise `RUN_CALLS` as well, allowing five calls per post, plus 20.
 - **Pausing** — remove the cron from the configuration as well as any active trigger in Cloudflare.
 
 Invocation logs stay off because OAuth callback URLs can include sign-in codes.
@@ -259,7 +259,8 @@ Invocation logs stay off because OAuth callback URLs can include sign-in codes.
 
 - **Sync busy** — another run is still working. Keep the page open during a manual sync. Interrupted work can hold the lock for up to 15 minutes. Check **Status** before retrying.
 - **Missing admin key** — scheduled imports continue. Check the password manager for the original key. Cloudflare hides saved secret values. Keep the existing encryption key intact.
-- **Missing bookmarks** — select **Check all bookmarks again** on the Worker homepage. The next runs go through your whole list and save what is missing in Notion, marked **Historical**. Saved posts are skipped, but reading the list uses X credits. X decides how far back the list goes. Developers report a limit of about 800 bookmarks, sometimes fewer.
+- **Missing bookmarks** — select **Check all bookmarks again** on the Worker homepage. The next runs go through your whole list and save what is missing in Notion, marked **Historical**. Saved posts are skipped, but reading the list uses X credits. The Worker also does this by itself if it no longer recognizes any of your latest bookmarks. X decides how far back the list goes. Developers report a limit of about 800 bookmarks, sometimes fewer.
+- **Status is stuck on an old time** — Cloudflare may be stopping runs before they finish. Look for CPU limit errors in the Worker's **Cron events** and logs, then lower the number of [posts per run](#adjust-it-for-your-account). Saved posts are not repeated.
 - **Older bookmarks paused** — X or Notion returned an error. New bookmarks still sync and the import tries again in the next run.
 - **Incomplete X response** — inaccessible or deleted posts may be skipped. Other incomplete responses stop the run, and a later one tries again.
 - **Notion rejects a post** — the Worker can retry without images, then fall back to a link-only page. If that fails, check the integration’s access and database schema.
