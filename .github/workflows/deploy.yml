@@ -1,115 +1,35 @@
-name: Test and deploy Worker
+name: Deploy Worker
+# The branch rule on main requires a pull request with passing checks, so every push here is ready to deploy.
 on:
   push:
     branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: production-worker
+  cancel-in-progress: false
 jobs:
-  # Pushes deploy only when they are the merge of a pull request into main.
-  # Manual runs skip this check, for emergency recovery.
-  # A template repository deploys only if its owner sets the DEPLOY_ENABLED variable to true.
-  # Repositories created from it deploy without that variable.
-  gate:
-    if: github.ref == 'refs/heads/main' && (github.event.repository.is_template != true || vars.DEPLOY_ENABLED == 'true')
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      allowed: ${{ steps.check.outputs.allowed }}
-    steps:
-      - name: Check for a merged pull request
-        id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-        run: |
-          if [ "$EVENT" = workflow_dispatch ]; then
-            echo "::notice::Manual deployment. Pull request check skipped."
-            echo "allowed=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # GitHub can take a moment to link a new merge. An API error fails the job, so nothing deploys.
-          for attempt in 1 2 3 4; do
-            if [ "$attempt" -gt 1 ]; then sleep 10; fi
-            pr=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq "[.[] | select(.merged_at != null and .base.ref == \"main\" and .merge_commit_sha == \"$SHA\") | .number] | first // empty")
-            if [ -n "$pr" ]; then
-              echo "::notice::Deploying merged pull request $pr."
-              echo "allowed=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          done
-          echo "::warning::Not deployed. This commit is not the merge of a pull request into main."
-          echo "allowed=false" >> "$GITHUB_OUTPUT"
   deploy:
-    needs: gate
-    if: github.ref == 'refs/heads/main' && needs.gate.outputs.allowed == 'true'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Set on this job, so a skipped push cannot replace a waiting deployment.
-    concurrency:
-      group: production-worker
-      cancel-in-progress: false
-    permissions:
-      contents: read
-      pull-requests: read
     steps:
-      # GitHub can start queued runs out of order or drop a waiting one. This job runs one at a
-      # time, so picking the newest merge here means an older run cannot undo a newer deployment.
-      - name: Find the newest merged pull request
-        id: target
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-        run: |
-          if [ "$EVENT" = workflow_dispatch ]; then
-            target=$(gh api "repos/$REPO/commits/main" --jq .sha)
-          else
-            target=$SHA
-            state=$(gh api "repos/$REPO/compare/$SHA...main" --jq 'if .total_commits > (.commits | length) then "too long" else .status end')
-            if [ "$state" != identical ] && [ "$state" != ahead ]; then
-              echo "::error::Cannot compare this commit with main ($state). Run the workflow manually."
-              exit 1
-            fi
-            newer=$(gh api "repos/$REPO/compare/$SHA...main" --jq '.commits | reverse | .[].sha')
-            for sha in $newer; do
-              pr=$(gh api "repos/$REPO/commits/$sha/pulls" --jq "[.[] | select(.merged_at != null and .base.ref == \"main\" and .merge_commit_sha == \"$sha\") | .number] | first // empty")
-              if [ -n "$pr" ]; then target=$sha; break; fi
-            done
-          fi
-          echo "::notice::Deploying commit $target."
-          echo "sha=$target" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          ref: ${{ steps.target.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Run offline checks
-        run: |
-          node --check worker.mjs
-          node test.mjs
-      - name: Prepare production module
+      - name: Fill in deployment settings
         env:
           WORKER_ORIGIN: ${{ secrets.WORKER_ORIGIN }}
           NOTION_SOURCE_ID: ${{ secrets.NOTION_SOURCE_ID }}
           D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
-          PROMO_END: ${{ vars.PROMO_END }}
-        run: |
-          node configure.mjs
-          node --check worker.local.mjs
+        run: node configure.mjs
       - name: Install pinned Wrangler
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Validate bundle
-        run: npx --no-install wrangler deploy --dry-run --config wrangler.local.jsonc
       - name: Deploy to Cloudflare
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

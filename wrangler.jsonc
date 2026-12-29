@@ -17,7 +17,8 @@
   },
   "triggers": {
     "crons": [
-      "30 0,6,12,18 * * *"
+      // Six short runs, five minutes apart, share one batch of 50 posts.
+      "30,35,40,45,50,55 0,6,12,18 * * *"
     ]
   },
   "observability": {
