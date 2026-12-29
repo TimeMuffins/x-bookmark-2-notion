@@ -1,0 +1,15 @@
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+.wrangler/
+wrangler.toml
+worker.local.mjs
+node_modules/
+*.log
+*.sqlite*
+*.db
+*.sql
+*.zip
+*.pem
+.DS_Store
