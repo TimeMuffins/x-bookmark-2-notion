@@ -1,6 +1,6 @@
 # X Bookmark 2 Notion
 
-Bookmark a post privately on X and read it later in Notion. A Cloudflare Worker runs every hour and saves up to 14 posts: new bookmarks first, then older ones until all are imported. Likes and replies do not trigger imports.
+Bookmark a post privately on X and read it later in Notion. A Cloudflare Worker runs every 15 minutes and saves up to 14 posts each time: new bookmarks first, then older ones until all are imported. Likes and replies do not trigger imports.
 
 To run your own, start with [Set up your own copy](#set-up-your-own-copy).
 
@@ -25,7 +25,7 @@ flowchart LR
 | Browse everything | **Reading list** includes new and historical posts. **Gallery** shows covers and **By topic** groups posts by tag. |
 | Check the latest sync | Open the Worker homepage, enter `ADMIN_KEY` and select **Status**. This reads the stored result without starting a sync. |
 
-**Schedule** — every hour, on the hour in IST (Asia/Kolkata). A run usually takes about a minute. The UTC schedule is in [wrangler.jsonc](wrangler.jsonc). Scheduled runs need neither the admin key nor a running GitHub Actions job.
+**Schedule** — every 15 minutes. A run takes up to about a minute. The schedule is in [wrangler.jsonc](wrangler.jsonc). Scheduled runs need neither the admin key nor a running GitHub Actions job.
 
 ### What gets saved
 
@@ -37,9 +37,9 @@ flowchart LR
 
 If more than 14 new bookmarks are waiting, the rest carry over to the next run.
 
-### Why 14 posts an hour
+### Why 14 posts per run
 
-The Worker is sized for the Cloudflare Workers Free plan. These [limits](https://developers.cloudflare.com/workers/platform/limits/) decide the pace:
+The Worker is sized for the Cloudflare Workers Free plan. These [limits](https://developers.cloudflare.com/workers/platform/limits/) decide the size of a run:
 
 | Free plan limit | Effect |
 | --- | --- |
@@ -228,11 +228,11 @@ Estimates from December 2026 list prices. Check [X pricing](https://docs.x.com/x
 
 | Service | What uses it | Estimate |
 | --- | --- | --- |
-| X, checking | Your latest 10 bookmarks and their media, every hour | About USD 1 to 3 per 30 days, if X charges once a day for a post it returns again. |
+| X, checking | Your latest 10 bookmarks and their media, every 15 minutes | About USD 1 to 3 per 30 days, if X charges once a day for a post it returns again. If it charged for every check, about USD 1 to 6 a day. |
 | X, each saved post | The post (USD 0.001 to 0.005), its author (USD 0.01), each photo or video (USD 0.005) and each post found in its thread (USD 0.005) | Usually USD 0.02 to 0.05. A thread of 100 posts can cost USD 0.50. |
-| X, older bookmarks | One time, at the rate for saved posts | For 800 bookmarks, about USD 16 to 40 over two to three days. |
+| X, older bookmarks | One time, at the rate for saved posts | For 800 bookmarks, about USD 16 to 40 within about a day. |
 | Workers AI | One title per saved post | Up to about 35 neurons each. 10,000 a day are free. If the model is unavailable on your plan, a text excerpt becomes the title. |
-| Cloudflare Workers and D1 | 24 short runs a day | [Designed for the Free plan](#why-14-posts-an-hour). |
+| Cloudflare Workers and D1 | 96 short runs a day | [Designed for the Free plan](#why-14-posts-per-run). |
 | Notion and GitHub | Pages, tests and deployments | No extra charge from this project within your plan's limits. |
 
 [X generally charges once per resource per UTC day](https://docs.x.com/x-api/getting-started/pricing#deduplication). The window resets at midnight UTC (5:30 AM IST). Deduplication is best effort, so repeated reads can occasionally incur another charge. Set a spending limit in the X Developer Console.
@@ -252,7 +252,7 @@ Photos and videos stay on X and are linked, not copied. Anyone with access to th
 
 ### Adjust it for your account
 
-- **Schedule** — edit `crons` in [wrangler.jsonc](wrangler.jsonc). Times are in UTC. More runs import older bookmarks sooner and spend X credits faster.
+- **Schedule** — edit `crons` in [wrangler.jsonc](wrangler.jsonc). Times are in UTC. More runs import older bookmarks sooner and spend X credits faster. If you have more than about 300 bookmarks, start with an hourly schedule, such as `30 * * * *`. A faster import uses up the free Workers AI allowance, and the remaining posts of that day get a text excerpt as their title.
 - **Posts per run** — change `RUN_POSTS` in [worker.mjs](worker.mjs). Lower it if Cloudflare stops runs for using too much computing time. To raise it, you need the Workers Paid plan. Raise `RUN_CALLS` as well, allowing five calls per post, plus 20.
 - **Pausing** — remove the cron from the configuration as well as any active trigger in Cloudflare.
 
