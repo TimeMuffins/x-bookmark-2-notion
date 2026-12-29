@@ -38,7 +38,7 @@ function setup() {
     return stmt;
   }};
   const env={DB,ADMIN_KEY:KEY,VAULT_KEY:'v'.repeat(32),X_CLIENT_ID:'x',X_CLIENT_SECRET:'y',NOTION_TOKEN:'z'};
-  const m={env,sql,created:[],attempts:[],bookmarks:[],extra:()=>({}),media:[],thread:()=>[],errors:()=>undefined,reads:{main:0,history:0},calls:0,noHistorical:false,reject:()=>false,exchanges:0,queries:()=>queries};
+  const m={env,sql,created:[],bookmarks:[],extra:()=>({}),media:[],thread:()=>[],errors:()=>undefined,reads:{main:0,history:0},calls:0,noHistorical:false,reject:()=>false,exchanges:0,queries:()=>queries};
   const types={Post:'title',Source:'url',Author:'rich_text','Post ID':'rich_text',Topics:'multi_select',Published:'date',Read:'checkbox',Star:'checkbox',Historical:'checkbox',Media:'files'};
   const idOf=b=>b.properties['Post ID'].rich_text[0].text.content;
   m.postText=id=>'Post '+id;
@@ -64,7 +64,6 @@ function setup() {
     }
     if(u.pathname.includes('/data_sources/'))return Response.json({properties:Object.fromEntries(Object.entries(types).filter(([k])=>!m.noHistorical||k!=='Historical').map(([k,type])=>[k,{type}]))});
     assert.ok(u.pathname.endsWith('/pages'),url);
-    m.attempts.push(body);
     if(m.reject(idOf(body),body))return new Response('',{status:400});
     m.created.push(body);return Response.json({});
   };

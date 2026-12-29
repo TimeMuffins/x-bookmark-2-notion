@@ -195,7 +195,7 @@ async function unsaved(e,posts) {
   const known=new Set(r.results.map(row=>row.properties['Post ID'].rich_text.map(t=>t.plain_text).join('')));
   return posts.filter(p=>!known.has(p.id));
 }
-export async function sync(env,db,pause=(ms=400)=>new Promise(r=>setTimeout(r,ms))) {
+async function sync(env,db,pause=(ms=400)=>new Promise(r=>setTimeout(r,ms))) {
   const e={...env,calls:{left:RUN_CALLS}};
   const t=await db.get('tokens');
   if(!t) return 'Connect X first.';
