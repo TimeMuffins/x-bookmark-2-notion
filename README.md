@@ -87,7 +87,7 @@ node test.mjs
 
 The tests use fake API responses and in-memory state. They cover sign-in, encryption, locking, new and older bookmarks, the call limit of the Workers Free plan, recovery after interruptions, duplicate detection, titles, tags, media and threads. GitHub Actions runs them on every push and pull request. Live OAuth, billing and scheduling require a separate integration check.
 
-To update Wrangler, run `npm install --save-dev --save-exact wrangler@VERSION` with the desired version and commit both package files.
+Dependabot opens a pull request each month when Wrangler or a GitHub Action has an update. Merging one redeploys the Worker. To update Wrangler yourself, run `npm install --save-dev --save-exact wrangler@VERSION` with the desired version and commit both package files.
 
 ## Set up your own copy
 
