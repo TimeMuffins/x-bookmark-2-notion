@@ -17,8 +17,8 @@
   },
   "triggers": {
     "crons": [
-      // Every hour, on the hour in IST.
-      "30 * * * *"
+      // Every 15 minutes.
+      "*/15 * * * *"
     ]
   },
   "observability": {
