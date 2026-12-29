@@ -30,7 +30,7 @@ flowchart LR
 ### What gets saved
 
 - **New bookmarks** arrive unread. The Worker checks **Post ID** before creating a page. Removing a bookmark on X leaves the Notion page intact.
-- **Titles and text** — Workers AI generates an English headline from the post, available alt text and a sample of follow-ups. The page body keeps the original text. A short excerpt or media label serves as a fallback title.
+- **Titles and text** — Workers AI generates an English headline from the post, available alt text and a sample of follow-ups. The page body keeps the original text. A short excerpt or media label serves as a fallback title, so some posts in other languages keep their original wording. You can edit any title in Notion. Later runs do not change saved pages.
 - **Media** — photos and video previews link to X-hosted files. These links may expire. The first image becomes the cover.
 - **Authors and threads** — the Worker looks up each author's name and searches for the author's own replies that connect to the post, up to 100 per conversation. Missing replies, inaccessible posts and API limits can leave gaps.
 - **Older bookmarks** — each run saves up to 14 posts. New bookmarks go first and older ones fill the rest, newest first. With 5 new bookmarks, the run adds up to 9 older ones. They appear in the same list, marked **Read** and **Historical**, so they stay out of **Inbox**. This continues until X returns no more.
@@ -43,8 +43,8 @@ The Worker is sized for the Cloudflare Workers Free plan. These [limits](https:/
 
 | Free plan limit | Effect |
 | --- | --- |
-| 50 outside calls per run | A post usually takes three: finding its thread, writing a title and saving to Notion. Reading bookmarks takes a few more. Posts that need retries take up to five, so a run can save fewer. |
-| 10 ms of computing time per run | Cloudflare tolerates some overruns, but can stop a Worker that exceeds this regularly. Small runs lower that risk. If a run is stopped, a later one continues. |
+| 50 outside calls per run | A post usually takes three: finding its thread, writing a title and saving to Notion. Reading bookmarks takes a few more. Posts that need retries take up to five. A run saves fewer when posts need retries or when it reads past many bookmarks that are already saved. |
+| 10 ms of computing time per run | A full run uses about 100 ms. Cloudflare tolerates some overruns, but can stop a Worker that exceeds the limit regularly. Small runs lower that risk. If a run is stopped, a later one continues. |
 | 10,000 Workers AI neurons per day | Enough for roughly 300 titles. After that, posts are saved with the start of their text as the title. |
 
 ## X credits and spending
@@ -56,7 +56,7 @@ The import of older bookmarks is the largest cost, and it happens once. See [run
 ## Change and deploy
 
 1. Edit on a branch and open a pull request against `main`. [Offline checks](.github/workflows/test.yml) run with fake API responses and a Wrangler dry run with dummy identifiers.
-2. Merge after checks pass. [Deploy Worker](.github/workflows/deploy.yml) deploys every push to `main` and checks the homepage. To retry, choose **Actions → Deploy Worker → Run workflow → main**.
+2. Merge after checks pass. [Deploy Worker](.github/workflows/deploy.yml) deploys every push to `main` and checks the homepage, retrying for about 30 seconds while the new version takes over. To retry the whole deployment, choose **Actions → Deploy Worker → Run workflow → main**.
 3. Check the next sync in **Status** and Notion. A passing homepage check only confirms that the Worker responds.
 
 **Protect `main`** — the workflow relies on a branch rule to keep untested code out. Under **Settings → Branches**, require a pull request and the `test` status check for `main`, and turn off bypassing.
@@ -87,7 +87,7 @@ node test.mjs
 
 The tests use fake API responses and in-memory state. They cover sign-in, encryption, locking, new and older bookmarks, the call limit of the Workers Free plan, recovery after interruptions, duplicate detection, titles, tags, media and threads. GitHub Actions runs them on every push and pull request. Live OAuth, billing and scheduling require a separate integration check.
 
-Dependabot opens a pull request each month when Wrangler or a GitHub Action has an update. Merging one redeploys the Worker. To update Wrangler yourself, run `npm install --save-dev --save-exact wrangler@VERSION` with the desired version and commit both package files.
+Dependabot opens a pull request each month when Wrangler or a GitHub Action has an update. Merging one redeploys the Worker. In a fork, turn on Dependabot version updates first under **Settings → Advanced Security**. To update Wrangler yourself, run `npm install --save-dev --save-exact wrangler@VERSION` with the desired version and commit both package files.
 
 ## Set up your own copy
 
@@ -101,6 +101,8 @@ You need:
 **Already have a deployment?** Keep its D1 database and original `VAULT_KEY`. Replacing the key makes stored tokens and checkpoints unreadable. Never run two scheduled copies against the same Notion database.
 
 **Moving a deployment to another repository?** Skip steps 1 to 4 and 7. The Worker, its runtime secrets and D1 stay as they are, so you do not reconnect X. Add the same repository secrets to the new repository. Disable the deployment workflow in the old repository under **Actions**, so only one repository deploys. Then [deploy](#6-deploy-for-the-first-time) from the new one.
+
+**Does your Worker have another name, such as `x-bookmark-inbox`?** Rename it to `x-bookmark-2-notion` in Cloudflare before you deploy this version. Do not create a second Worker, because the existing one holds your runtime secrets. Renaming changes its address, so update `WORKER_ORIGIN` and the website and callback URL of your X app too. The homepage stops working until the deployment finishes.
 
 ### 1. Create the Notion database
 
