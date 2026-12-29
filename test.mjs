@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {readFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 
 // Check the actual Worker settings before substituting deterministic test fixtures.
 const loadWorker = source => import('data:text/javascript;charset=utf-8,' + encodeURIComponent(source));
@@ -306,5 +310,39 @@ globalThis.setTimeout=(fn,ms,...a)=>realTimeout(fn,ms===400?0:ms,...a);
   const kept=[];
   const r=await worker.fetch(new Request(origin+'/',{method:'POST',headers:{Origin:origin},body:new URLSearchParams({key:KEY,action:'sync'})}),m.env,{waitUntil:p=>kept.push(p)});
   assert.equal(r.status,200);assert.equal(kept.length,1);await kept[0];
+}
+{ // Deployment settings fill generated files and leave the sources alone.
+  const dir=mkdtempSync(join(tmpdir(),'bookmark-inbox-'));
+  try{
+    const here=name=>fileURLToPath(new URL('./'+name,import.meta.url)),there=name=>join(dir,name);
+    for(const name of ['configure.mjs','worker.mjs','wrangler.jsonc'])copyFileSync(here(name),there(name));
+    // Start from the placeholder, so this also passes in a copy that commits its own database ID.
+    const base=readFileSync(there('wrangler.jsonc'),'utf8').replace(/("database_id": )"[^"]*"/,'$1"YOUR_D1_DATABASE_ID"');
+    writeFileSync(there('wrangler.jsonc'),base);
+    const id='11111111-2222-3333-4444-555555555555';
+    const good={WORKER_ORIGIN:'https://x-bookmark-inbox.example.workers.dev',NOTION_SOURCE_ID:'00000000-0000-0000-0000-000000000000',D1_DATABASE_ID:id};
+    const configure=env=>spawnSync(process.execPath,['configure.mjs'],{cwd:dir,env,encoding:'utf8'});
+    for(const [bad,message] of [
+      [{WORKER_ORIGIN:''},/WORKER_ORIGIN/],[{NOTION_SOURCE_ID:'x'},/NOTION_SOURCE_ID/],[{D1_DATABASE_ID:''},/D1_DATABASE_ID/],
+      [{PROMO_END:'2030-01-31'},/PROMO_END/],[{PROMO_END:'2030-13-01T00:00:00Z'},/PROMO_END/],
+    ]){
+      const r=configure({...good,...bad});
+      assert.notEqual(r.status,0);assert.match(r.stderr,message);
+      assert.ok(!existsSync(there('worker.local.mjs'))&&!existsSync(there('wrangler.local.jsonc')));
+    }
+    const original=readFileSync(there('worker.mjs'),'utf8'),promo=/^const promoEnd=.*$/m;
+    // GitHub passes an unset variable as an empty string.
+    assert.equal(configure({...good,PROMO_END:''}).status,0);
+    assert.equal(readFileSync(there('worker.local.mjs'),'utf8').match(promo)[0],original.match(promo)[0]);
+    assert.equal(configure({...good,PROMO_END:'2030-01-31T00:00:00Z'}).status,0);
+    const built=readFileSync(there('worker.local.mjs'),'utf8');
+    assert.equal(built.match(promo)[0],"const promoEnd=Date.parse('2030-01-31T00:00:00Z');");
+    assert.ok(built.includes(good.WORKER_ORIGIN)&&built.includes(good.NOTION_SOURCE_ID));
+    assert.equal(readFileSync(there('wrangler.local.jsonc'),'utf8'),base.replace('YOUR_D1_DATABASE_ID',id));
+    assert.equal(readFileSync(there('worker.mjs'),'utf8'),original);
+    // A committed database ID needs no secret.
+    writeFileSync(there('wrangler.jsonc'),base.replace('YOUR_D1_DATABASE_ID',id));
+    assert.equal(configure({...good,D1_DATABASE_ID:''}).status,0);
+  }finally{rmSync(dir,{recursive:true,force:true})}
 }
 console.log('Offline bookmark sync checks passed.');

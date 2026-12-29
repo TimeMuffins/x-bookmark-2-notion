@@ -39,7 +39,7 @@ flowchart LR
 
 **Regular bookmark reads and media can use paid X credits.** The Worker checks the promotional balance after scanning for new bookmarks. Regular sync continues when promotional features stop, subject to available X credits.
 
-History import, author lookups and thread searches are **off by default**. [Step 5](#5-create-your-repository) explains how to turn them on if you have free X credits. They stop at the `promoEnd` date you choose. Until then the Worker checks `free_balance` and skips optional work when that value is unavailable or a request would dip into the **USD 0.50 reserve**.
+History import, author lookups and thread searches are **off by default**. [Step 5](#5-create-your-repository) explains how to turn them on if you have free X credits. They stop at the `PROMO_END` time you choose. Until then the Worker checks `free_balance` and skips optional work when that value is unavailable or a request would dip into the **USD 0.50 reserve**.
 
 | Optional work, when turned on | Default budget across runs (USD) |
 | --- | ---: |
@@ -72,8 +72,14 @@ Check **X Developer Console → Billing → Credits** for live balances, expiry 
 | `CLOUDFLARE_API_TOKEN` | Individual Workers Editor for this Worker |
 | `WORKER_ORIGIN` | Production HTTPS origin without a trailing slash |
 | `NOTION_SOURCE_ID` | Hyphenated Notion data source UUID, distinct from the database page ID |
+| `D1_DATABASE_ID` | UUID of the `x-bookmark-state` database. Not needed if you commit the ID to [wrangler.jsonc](wrangler.jsonc). |
 
-The D1 database ID is in [wrangler.jsonc](wrangler.jsonc). No separate `D1_DATABASE_ID` secret is required. Keep the five [runtime secrets](#runtime-secrets) in Cloudflare.
+| GitHub Actions repository variable (optional) | Purpose |
+| --- | --- |
+| `PROMO_END` | UTC time such as `2030-01-31T00:00:00Z`. Turns on the [optional X features](#x-credits-and-spending) until then. If unset, the `promoEnd` date in `worker.mjs` applies. |
+| `DEPLOY_ENABLED` | Set to `true` to deploy from a repository marked as a template, such as this one. Other repositories ignore it. |
+
+`configure.mjs` writes these settings to `worker.local.mjs` and `wrangler.local.jsonc` during deployment. Git ignores both files, so your settings stay out of the source, even in a public repository. Workflow logs in a public repository are also public. GitHub masks secrets in them, but not variables. Keep the five [runtime secrets](#runtime-secrets) in Cloudflare.
 
 ## Run the offline checks
 
@@ -99,6 +105,8 @@ You need:
 - X API credits. See [running costs](#running-costs) first.
 
 **Already have a deployment?** Keep its D1 database and original `VAULT_KEY`. Replacing the key makes stored tokens and checkpoints unreadable. Never run two scheduled copies against the same Notion database.
+
+**Moving a deployment to another repository?** Skip steps 1 to 4 and 7. The Worker, its runtime secrets and D1 stay as they are, so you do not reconnect X. Add the repository secrets and variables to the new repository, using the same values and the same `PROMO_END` if history import is on. Disable **Test and deploy Worker** in the old repository under **Actions**, so only one repository deploys. Then [deploy](#6-deploy-for-the-first-time) from the new one.
 
 ### 1. Create the Notion database
 
@@ -128,7 +136,7 @@ You need:
 
 1. Create a Worker named exactly **x-bookmark-inbox** from the Hello World template and deploy it. The first real deployment replaces its code.
 2. Turn on its **workers.dev** address. Save it as `WORKER_ORIGIN`, for example `https://x-bookmark-inbox.your-subdomain.workers.dev`, without a trailing slash.
-3. Create a D1 database named **x-bookmark-state** and copy its database ID. Tables and bindings need no manual setup. The Worker creates its table, and the deployment connects D1 and Workers AI.
+3. Create a D1 database named **x-bookmark-state** and copy its database ID as `D1_DATABASE_ID`. Tables and bindings need no manual setup. The Worker creates its table, and the deployment connects D1 and Workers AI.
 4. Copy your Cloudflare account ID as `CLOUDFLARE_ACCOUNT_ID`.
 5. Under **Manage Account → Account API Tokens**, create a token limited to this one Worker with the **Editor** role. Save it as `CLOUDFLARE_API_TOKEN`. The Worker must exist before you can select it.
 
@@ -169,12 +177,12 @@ The deployment only checks `ADMIN_KEY`, `VAULT_KEY` and `WORKER_ORIGIN`. If one 
 
 You can do this step in the browser.
 
-1. On this repository's GitHub page, select **Use this template → Create a new repository**. Choose **Private**. Do not fork it, because forks start with GitHub Actions turned off.
-2. In your new repository, add the four [repository secrets](#deployment-settings) under **Settings → Secrets and variables → Actions**.
-3. Open `wrangler.jsonc`, select the pencil icon and replace `YOUR_D1_DATABASE_ID` with your D1 database ID. Commit to `main`. Leave the placeholders in `worker.mjs` alone. The workflow fills them in from your repository secrets.
-4. **Only if you have free X credits**, turn on history import, author names and thread lookup in `worker.mjs` before the first deployment. They are off by default and only run while X reports a free credit balance above USD 0.50.
-   - Set `promoEnd` to a time before your credits expire, for example `Date.parse('2030-01-31T00:00:00Z')`.
-   - Set `caps` to the most each feature may use, in thousandths of a dollar, so `2000` is USD 2. Keep the total below your grant.
+1. On this repository's GitHub page, select **Use this template → Create a new repository**. Private or public both work, because your settings stay in repository secrets. Do not fork it, because forks start with GitHub Actions turned off.
+2. In your new repository, add the five [repository secrets](#deployment-settings) under **Settings → Secrets and variables → Actions**.
+3. Leave the placeholders in `worker.mjs` and `wrangler.jsonc` alone. The workflow fills them in from your repository secrets.
+4. **Only if you have free X credits**, turn on history import, author names and thread lookup before the first deployment. They are off by default and only run while X reports a free credit balance above USD 0.50.
+   - On the **Variables** tab of the same settings page, add `PROMO_END` with a UTC time before your credits expire, for example `2030-01-31T00:00:00Z`.
+   - In `worker.mjs`, set `caps` to the most each feature may use, in thousandths of a dollar, so `2000` is USD 2. Keep the total below your grant.
 
    New X accounts may qualify for [free credits](https://docs.x.com/x-api/getting-started/free-credits). With these features off, new bookmarks still sync, authors appear as an X user ID and older bookmarks are not imported.
 
@@ -244,13 +252,13 @@ Estimates from December 2026 list prices. Check [X pricing](https://docs.x.com/x
 | Worker secrets | The five [runtime secrets](#runtime-secrets) |
 | Cloudflare logs | Counts, error codes and the IDs of posts saved as links only. No post text or tokens. |
 | Workers AI | Receives post text, image descriptions and some thread replies to write a title |
-| GitHub | Code and the four deployment secrets. No bookmarks. |
+| GitHub | Code, the five deployment secrets and any optional variables. No bookmarks. |
 
 Photos and videos stay on X and are linked, not copied. Anyone with access to the Notion database can read the saved posts. To remove everything, delete the Worker, the D1 database and the Notion pages, then revoke the app in your X account settings.
 
 ### Adjust it for your account
 
-- **Optional features** — change `promoEnd` and `caps` in [worker.mjs](worker.mjs) as described in [step 5](#5-create-your-repository). The default date is in the past, which keeps them off. Before running the sync simulations with fixed values, the tests check the actual settings. Use a valid timestamp for `promoEnd` and a non-negative safe integer in thousandths of a dollar for each budget (`history`, `media`, `authors`, `threads`). Past dates and zero budgets are valid.
+- **Optional features** — set the `PROMO_END` variable and change `caps` in [worker.mjs](worker.mjs) as described in [step 5](#5-create-your-repository). Without the variable, `promoEnd` in `worker.mjs` applies. Its default is in the past, which keeps them off. A changed variable takes effect at the next deployment. Before running the sync simulations with fixed values, the tests check the actual settings. Use a valid timestamp for `promoEnd` and a non-negative safe integer in thousandths of a dollar for each budget (`history`, `media`, `authors`, `threads`). Past dates and zero budgets are valid.
 - **Schedule** — edit `crons` in [wrangler.jsonc](wrangler.jsonc). Times are in UTC. More runs mean more X charges.
 - **Time zone** — the daily history limit resets at midnight IST. The offset is `19800000` milliseconds in `worker.mjs`, used twice.
 - **Pausing** — remove the cron from the configuration as well as any active trigger in Cloudflare.

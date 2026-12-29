@@ -24,7 +24,8 @@ jobs:
         env:
           WORKER_ORIGIN: https://x-bookmark-inbox.example.workers.dev
           NOTION_SOURCE_ID: 00000000-0000-0000-0000-000000000000
+          D1_DATABASE_ID: 00000000-0000-0000-0000-000000000000
         run: |
           node configure.mjs
           npm ci --ignore-scripts --no-audit --no-fund
-          npx --no-install wrangler deploy --dry-run --config wrangler.jsonc
+          npx --no-install wrangler deploy --dry-run --config wrangler.local.jsonc

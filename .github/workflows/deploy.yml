@@ -8,9 +8,10 @@ permissions:
 jobs:
   # Pushes deploy only when they are the merge of a pull request into main.
   # Manual runs skip this check, for emergency recovery.
-  # The public template itself never deploys. Repositories created from it do.
+  # A template repository deploys only if its owner sets the DEPLOY_ENABLED variable to true.
+  # Repositories created from it deploy without that variable.
   gate:
-    if: github.ref == 'refs/heads/main' && github.event.repository.is_template != true
+    if: github.ref == 'refs/heads/main' && (github.event.repository.is_template != true || vars.DEPLOY_ENABLED == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -100,22 +101,20 @@ jobs:
         env:
           WORKER_ORIGIN: ${{ secrets.WORKER_ORIGIN }}
           NOTION_SOURCE_ID: ${{ secrets.NOTION_SOURCE_ID }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          PROMO_END: ${{ vars.PROMO_END }}
         run: |
-          if grep -q YOUR_D1_DATABASE_ID wrangler.jsonc; then
-            echo "::error::Set database_id in wrangler.jsonc to your D1 database ID."
-            exit 1
-          fi
           node configure.mjs
           node --check worker.local.mjs
       - name: Install pinned Wrangler
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Validate bundle
-        run: npx --no-install wrangler deploy --dry-run --config wrangler.jsonc
+        run: npx --no-install wrangler deploy --dry-run --config wrangler.local.jsonc
       - name: Deploy to Cloudflare
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx --no-install wrangler deploy --config wrangler.jsonc --keep-vars
+        run: npx --no-install wrangler deploy --config wrangler.local.jsonc --keep-vars
       - name: Check production homepage
         env:
           WORKER_ORIGIN: ${{ secrets.WORKER_ORIGIN }}
