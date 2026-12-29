@@ -1,4 +1,4 @@
-# X Bookmark Inbox
+# X Bookmark 2 Notion
 
 Bookmark a post privately on X and read it later in Notion. A Cloudflare Worker runs every hour and saves up to 14 posts: new bookmarks first, then older ones until all are imported. Likes and replies do not trigger imports.
 
