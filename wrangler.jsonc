@@ -1,5 +1,5 @@
 {
-  "name": "x-bookmark-inbox",
+  "name": "x-bookmark-2-notion",
   "main": "worker.local.mjs",
   "compatibility_date": "2026-12-28",
   "workers_dev": true,
@@ -17,7 +17,8 @@
   },
   "triggers": {
     "crons": [
-      "30 0,6,12,18 * * *"
+      // Every hour, on the hour in IST.
+      "30 * * * *"
     ]
   },
   "observability": {

@@ -1,6 +1,6 @@
-# X Bookmark Inbox
+# X Bookmark 2 Notion
 
-Bookmark a post privately on X and read it later in Notion. A Cloudflare Worker checks for new bookmarks four times a day. Likes and replies do not trigger imports.
+Bookmark a post privately on X and read it later in Notion. A Cloudflare Worker runs every hour and saves up to 14 posts: new bookmarks first, then older ones until all are imported. Likes and replies do not trigger imports.
 
 To run your own, start with [Set up your own copy](#set-up-your-own-copy).
 
@@ -8,9 +8,9 @@ To run your own, start with [Set up your own copy](#set-up-your-own-copy).
 
 ~~~mermaid
 flowchart LR
-  GH[GitHub Actions] -->|tests and deploys| W[Cloudflare Worker]
+  GH[GitHub Actions] -->|deploys main| W[Cloudflare Worker]
   C[Schedule or Sync button] -->|starts a sync| W
-  X[X API] -->|bookmarks, media links, threads| W
+  X[X API] -->|bookmarks, authors, media links, threads| W
   W <-->|encrypted tokens and progress| D[(D1 database)]
   W <-->|post text in, title out| AI[Workers AI]
   W -->|creates pages| N[Notion database]
@@ -25,44 +25,43 @@ flowchart LR
 | Browse everything | **Reading list** includes new and historical posts. **Gallery** shows covers and **By topic** groups posts by tag. |
 | Check the latest sync | Open the Worker homepage, enter `ADMIN_KEY` and select **Status**. This reads the stored result without starting a sync. |
 
-**Schedule** — midnight, 6 AM, noon and 6 PM IST (Asia/Kolkata). Cloudflare runs the UTC cron `30 0,6,12,18 * * *` defined in [wrangler.jsonc](wrangler.jsonc). Scheduled runs need neither the admin key nor a running GitHub Actions job.
+**Schedule** — every hour, on the hour in IST (Asia/Kolkata). A run usually takes about a minute. The UTC schedule is in [wrangler.jsonc](wrangler.jsonc). Scheduled runs need neither the admin key nor a running GitHub Actions job.
 
 ### What gets saved
 
 - **New bookmarks** arrive unread. The Worker checks **Post ID** before creating a page. Removing a bookmark on X leaves the Notion page intact.
 - **Titles and text** — Workers AI generates an English headline from the post, available alt text and a sample of follow-ups. The page body keeps the original text. A short excerpt or media label serves as a fallback title.
 - **Media** — photos and video previews link to X-hosted files. These links may expire. The first image becomes the cover.
-- **Threads** — when the promotional budget permits, the Worker looks up authors and follows reply links in up to three archive search pages of 20 posts each. Missing replies, inaccessible posts and API limits can leave gaps.
-- **History** — when the scan finds no new posts, the Worker can import up to 13 older bookmarks per run and 50 per IST calendar day. These appear in the same list, marked **Read** and **Historical**. The daily limit is a ceiling, not a target.
+- **Authors and threads** — the Worker looks up each author's name and searches for the author's own replies that connect to the post, up to 100 per conversation. Missing replies, inaccessible posts and API limits can leave gaps.
+- **Older bookmarks** — each run saves up to 14 posts. New bookmarks go first and older ones fill the rest, newest first. With 5 new bookmarks, the run adds up to 9 older ones. They appear in the same list, marked **Read** and **Historical**, so they stay out of **Inbox**. This continues until X returns no more.
+
+If more than 14 new bookmarks are waiting, the rest carry over to the next run.
+
+### Why 14 posts an hour
+
+The Worker is sized for the Cloudflare Workers Free plan. These [limits](https://developers.cloudflare.com/workers/platform/limits/) decide the pace:
+
+| Free plan limit | Effect |
+| --- | --- |
+| 50 outside calls per run | A post usually takes three: finding its thread, writing a title and saving to Notion. Reading bookmarks takes a few more. Posts that need retries take up to five, so a run can save fewer. |
+| 10 ms of computing time per run | Cloudflare tolerates some overruns, but can stop a Worker that exceeds this regularly. Small runs lower that risk. If a run is stopped, a later one continues. |
+| 10,000 Workers AI neurons per day | Enough for roughly 300 titles. After that, posts are saved with the start of their text as the title. |
 
 ## X credits and spending
 
-**Regular bookmark reads and media can use paid X credits.** The Worker checks the promotional balance after scanning for new bookmarks. Regular sync continues when promotional features stop, subject to available X credits.
+**Everything the Worker reads from X uses your X credits, and the Worker sets no spending limit of its own.** Set a spending limit under **X Developer Console → Billing → Credits**. A low-balance alert does not stop requests. When credits run out, runs fail with an `api.x.com` error in **Status** and continue where they stopped once you add credits.
 
-History import, author lookups and thread searches are **off by default**. [Step 5](#5-create-your-repository) explains how to turn them on if you have free X credits. They stop at the `promoEnd` date you choose. Until then the Worker checks `free_balance` and skips optional work when that value is unavailable or a request would dip into the **USD 0.50 reserve**.
-
-| Optional work, when turned on | Default budget across runs (USD) |
-| --- | ---: |
-| Historical bookmark reads | 2.00 |
-| Historical media | 3.00 |
-| Author lookups | 3.00 |
-| Thread searches | 5.00 |
-| **Total** | **13.00** |
-
-[worker.mjs](worker.mjs) tracks estimates in thousandths of a dollar in D1. The budgets do not reset daily. The Worker does not try to spend the entire grant before expiry. Estimates cannot guarantee a particular bill or prevent all paid usage.
-
-Check **X Developer Console → Billing → Credits** for live balances, expiry and spending controls. A low-balance alert does not stop requests. Check Workers AI usage separately.
+The import of older bookmarks is the largest cost, and it happens once. See [running costs](#running-costs).
 
 ## Change and deploy
 
-1. Edit on a branch and open a pull request against `main`. [Offline checks](.github/workflows/test.yml) run on pushes and PRs using fake API responses and a Wrangler dry run with dummy identifiers.
-2. Merge after checks pass. [Test and deploy Worker](.github/workflows/deploy.yml) verifies the pushed commit matches a merged PR into `main`. Direct pushes skip automatic deployment. Their changes can still ship with a later merge or manual run. Anyone with write access can edit this workflow, so it provides less protection than an enforced branch rule.
-3. The deploy job runs one at a time and selects the newest eligible merge it can find. It tests that revision, runs `configure.mjs`, installs pinned Wrangler, validates the bundle, deploys and checks the homepage. A failed GitHub lookup stops deployment.
-4. Check the [deployment run](../../actions/workflows/deploy.yml) for the selected commit and Worker version. Compare it with **Cloudflare → Deployments**. A passing homepage check confirms reachability. Verify the next sync separately in **Cron events**, **Status** and Notion.
+1. Edit on a branch and open a pull request against `main`. [Offline checks](.github/workflows/test.yml) run with fake API responses and a Wrangler dry run with dummy identifiers.
+2. Merge after checks pass. [Deploy Worker](.github/workflows/deploy.yml) deploys every push to `main` and checks the homepage. To retry, choose **Actions → Deploy Worker → Run workflow → main**.
+3. Check the next sync in **Status** and Notion. A passing homepage check only confirms that the Worker responds.
 
-**Rollback** — merge a PR that reverts the change. Rerunning an older workflow can select a newer merge. Dashboard edits can be overwritten by the next deployment.
+**Protect `main`** — the workflow relies on a branch rule to keep untested code out. Under **Settings → Branches**, require a pull request and the `test` status check for `main`, and turn off bypassing.
 
-**Emergency deployment** — choose **Actions → Test and deploy Worker → Run workflow → main**. This tests and deploys current `main`, including direct pushes, bypassing the merged-PR check. Avoid overlapping it with another merge.
+**Rollback** — merge a pull request that reverts the change. The next deployment overwrites edits made in the Cloudflare dashboard.
 
 ### Deployment settings
 
@@ -72,8 +71,9 @@ Check **X Developer Console → Billing → Credits** for live balances, expiry 
 | `CLOUDFLARE_API_TOKEN` | Individual Workers Editor for this Worker |
 | `WORKER_ORIGIN` | Production HTTPS origin without a trailing slash |
 | `NOTION_SOURCE_ID` | Hyphenated Notion data source UUID, distinct from the database page ID |
+| `D1_DATABASE_ID` | UUID of the `x-bookmark-state` database. Not needed if you commit the ID to [wrangler.jsonc](wrangler.jsonc). |
 
-The D1 database ID is in [wrangler.jsonc](wrangler.jsonc). No separate `D1_DATABASE_ID` secret is required. Keep the five [runtime secrets](#runtime-secrets) in Cloudflare.
+`configure.mjs` writes these settings to `worker.local.mjs` and `wrangler.local.jsonc` during deployment. Git ignores both files, so your settings stay out of the source, even in a public repository. Workflow logs in a public repository are also public. GitHub masks secrets in them. Keep the five [runtime secrets](#runtime-secrets) in Cloudflare.
 
 ## Run the offline checks
 
@@ -85,7 +85,7 @@ node --check configure.mjs
 node test.mjs
 ~~~
 
-The tests use fake API responses and in-memory state. They cover sign-in, encryption, locking, historical import, baseline creation, checkpoint recovery, pagination, duplicate detection, AI title separation, tags, media and thread formatting. GitHub Actions runs them on every push and pull request. Live OAuth, billing and scheduling require a separate integration check.
+The tests use fake API responses and in-memory state. They cover sign-in, encryption, locking, new and older bookmarks, the call limit of the Workers Free plan, recovery after interruptions, duplicate detection, titles, tags, media and threads. GitHub Actions runs them on every push and pull request. Live OAuth, billing and scheduling require a separate integration check.
 
 To update Wrangler, run `npm install --save-dev --save-exact wrangler@VERSION` with the desired version and commit both package files.
 
@@ -99,6 +99,8 @@ You need:
 - X API credits. See [running costs](#running-costs) first.
 
 **Already have a deployment?** Keep its D1 database and original `VAULT_KEY`. Replacing the key makes stored tokens and checkpoints unreadable. Never run two scheduled copies against the same Notion database.
+
+**Moving a deployment to another repository?** Skip steps 1 to 4 and 7. The Worker, its runtime secrets and D1 stay as they are, so you do not reconnect X. Add the same repository secrets to the new repository. Disable the deployment workflow in the old repository under **Actions**, so only one repository deploys. Then [deploy](#6-deploy-for-the-first-time) from the new one.
 
 ### 1. Create the Notion database
 
@@ -126,13 +128,13 @@ You need:
 
 ### 2. Create the Worker and database on Cloudflare
 
-1. Create a Worker named exactly **x-bookmark-inbox** from the Hello World template and deploy it. The first real deployment replaces its code.
-2. Turn on its **workers.dev** address. Save it as `WORKER_ORIGIN`, for example `https://x-bookmark-inbox.your-subdomain.workers.dev`, without a trailing slash.
-3. Create a D1 database named **x-bookmark-state** and copy its database ID. Tables and bindings need no manual setup. The Worker creates its table, and the deployment connects D1 and Workers AI.
+1. Create a Worker named exactly **x-bookmark-2-notion** from the Hello World template and deploy it. The first real deployment replaces its code.
+2. Turn on its **workers.dev** address. Save it as `WORKER_ORIGIN`, for example `https://x-bookmark-2-notion.your-subdomain.workers.dev`, without a trailing slash.
+3. Create a D1 database named **x-bookmark-state** and copy its database ID as `D1_DATABASE_ID`. Tables and bindings need no manual setup. The Worker creates its table, and the deployment connects D1 and Workers AI.
 4. Copy your Cloudflare account ID as `CLOUDFLARE_ACCOUNT_ID`.
 5. Under **Manage Account → Account API Tokens**, create a token limited to this one Worker with the **Editor** role. Save it as `CLOUDFLARE_API_TOKEN`. The Worker must exist before you can select it.
 
-Keep the Worker name. Your own subdomain already makes the address unique. A different name or a custom domain also needs changes in `wrangler.jsonc`, `configure.mjs` and `.github/workflows/test.yml`.
+Keep the Worker name. Your own subdomain already makes the address unique. A different name or a custom domain also needs changes in `wrangler.jsonc`, `configure.mjs`, `test.mjs` and `.github/workflows/test.yml`.
 
 ### 3. Create the X app
 
@@ -152,7 +154,7 @@ Add these five values to the Worker under **Settings → Variables and Secrets**
 | --- | --- |
 | `X_CLIENT_ID` and `X_CLIENT_SECRET` | X OAuth 2.0 client credentials |
 | `NOTION_TOKEN` | Internal integration token |
-| `ADMIN_KEY` | Worker form password for Status, Sync, connecting X and checkpoint reset |
+| `ADMIN_KEY` | Worker form password for Status, Sync, connecting X and checking all bookmarks again |
 | `VAULT_KEY` | Stable key material for encrypted D1 state |
 
 `ADMIN_KEY` and `VAULT_KEY` must be different random values of at least 32 characters. Use a password manager, or run this once for each:
@@ -169,27 +171,24 @@ The deployment only checks `ADMIN_KEY`, `VAULT_KEY` and `WORKER_ORIGIN`. If one 
 
 You can do this step in the browser.
 
-1. On this repository's GitHub page, select **Use this template → Create a new repository**. Choose **Private**. Do not fork it, because forks start with GitHub Actions turned off.
-2. In your new repository, add the four [repository secrets](#deployment-settings) under **Settings → Secrets and variables → Actions**.
-3. Open `wrangler.jsonc`, select the pencil icon and replace `YOUR_D1_DATABASE_ID` with your D1 database ID. Commit to `main`. Leave the placeholders in `worker.mjs` alone. The workflow fills them in from your repository secrets.
-4. **Only if you have free X credits**, turn on history import, author names and thread lookup in `worker.mjs` before the first deployment. They are off by default and only run while X reports a free credit balance above USD 0.50.
-   - Set `promoEnd` to a time before your credits expire, for example `Date.parse('2030-01-31T00:00:00Z')`.
-   - Set `caps` to the most each feature may use, in thousandths of a dollar, so `2000` is USD 2. Keep the total below your grant.
+1. On this repository's GitHub page, select **Fork → Create fork**. Your fork is public, but your settings stay in repository secrets.
+2. Open the **Actions** tab of your fork and turn on workflows. GitHub turns them off in new forks.
+3. In your fork, add the five [repository secrets](#deployment-settings) under **Settings → Secrets and variables → Actions**.
+4. Leave the placeholders in `worker.mjs` and `wrangler.jsonc` alone. The workflow fills them in from your repository secrets.
+5. [Protect `main`](#change-and-deploy), because every push to it deploys.
 
-   New X accounts may qualify for [free credits](https://docs.x.com/x-api/getting-started/free-credits). With these features off, new bookmarks still sync, authors appear as an X user ID and older bookmarks are not imported.
+When you open a pull request later, GitHub may suggest this original repository as the target. Choose your own fork instead.
 
 ### 6. Deploy for the first time
 
-Commits made straight to `main` are tested but **not deployed**, because only merged pull requests deploy automatically. The "Not deployed" warning is expected.
-
-1. Open **Actions → Test and deploy Worker → Run workflow** and choose `main`. The button only appears when `main` is the default branch.
+1. Open **Actions → Deploy Worker → Run workflow** and choose `main`. The button only appears when `main` is the default branch.
 2. Wait for every step to pass. Later changes deploy when you [merge a pull request](#change-and-deploy).
 
 ### 7. Connect and test
 
 1. Open `WORKER_ORIGIN` in a browser, enter `ADMIN_KEY` and select **Check Notion and connect X**. This checks the Notion properties first.
 2. Authorize the X account whose bookmarks you want. Wait for the "Connected" message.
-3. Return to the homepage and select **Sync**. The first sync only records your latest bookmarks as a starting point. **It imports nothing.**
+3. Return to the homepage and select **Sync**. It takes a minute or two and saves up to 14 posts, starting with your latest bookmarks. Everything bookmarked before this first sync counts as older, so it is marked **Read** and **Historical**. Select **Sync** again to continue, or leave the rest to the schedule.
 4. Continue with the [final checks](#9-final-checks).
 
 | Message during setup | What to check |
@@ -214,9 +213,10 @@ Commits made straight to `main` are tested but **not deployed**, because only me
 
 ### 9. Final checks
 
-- [ ] **New bookmark** — bookmark a post on X and select **Sync**. Status shows "Saved 1 new posts" and the page appears in Notion, unread, with its text and source link.
+- [ ] **New bookmark** — bookmark a post on X and select **Sync**. Status counts it as a new post and the page appears in Notion, unread, with its text and source link.
 - [ ] **No duplicates** — select **Sync** again without bookmarking anything. Status shows "Saved 0 new posts" and Notion still has one page for that post.
 - [ ] **Removal** — remove the bookmark on X and sync again. The Notion page stays.
+- [ ] **Older bookmarks** — after each scheduled run, up to 14 more posts appear in **Reading list**. When all are in, Status shows "Everything is imported."
 - [ ] **Scheduled sync** — after the next scheduled time, Status shows a newer time without you selecting Sync. Status times are in UTC.
 - [ ] **Spending** — a day later, check X credits and Workers AI usage against [running costs](#running-costs).
 
@@ -226,11 +226,11 @@ Estimates from December 2026 list prices. Check [X pricing](https://docs.x.com/x
 
 | Service | What uses it | Estimate |
 | --- | --- | --- |
-| X, required | Up to 10 posts per sync, four syncs a day | For 1,200 post reads over 30 days before deduplication, estimate USD 1.20 at the owned-read rate (USD 0.001 each) or USD 6 at the standard rate (USD 0.005 each). |
-| X, extra reads | Media attached to those posts, and up to three pages when bookmarks moved or were removed | Each distinct media object returned in `includes` costs USD 0.005 in addition to the post read. Extra pages also incur post and media charges. |
-| X, optional | History, author names and threads | Limited by `caps`, and only with a free balance. X lists USD 0.01 per author lookup. |
-| Workers AI | One title per saved post | Usually under 100 neurons each. 10,000 a day are free. If the model is unavailable on your plan, a text excerpt becomes the title. |
-| Cloudflare Workers and D1 | Four short runs a day | Small. Check the limits of your plan. |
+| X, checking | Your latest 10 bookmarks and their media, every hour | About USD 1 to 3 per 30 days, if X charges once a day for a post it returns again. |
+| X, each saved post | The post (USD 0.001 to 0.005), its author (USD 0.01), each photo or video (USD 0.005) and each post found in its thread (USD 0.005) | Usually USD 0.02 to 0.05. A thread of 100 posts can cost USD 0.50. |
+| X, older bookmarks | One time, at the rate for saved posts | For 800 bookmarks, about USD 16 to 40 over two to three days. |
+| Workers AI | One title per saved post | Up to about 35 neurons each. 10,000 a day are free. If the model is unavailable on your plan, a text excerpt becomes the title. |
+| Cloudflare Workers and D1 | 24 short runs a day | [Designed for the Free plan](#why-14-posts-an-hour). |
 | Notion and GitHub | Pages, tests and deployments | No extra charge from this project within your plan's limits. |
 
 [X generally charges once per resource per UTC day](https://docs.x.com/x-api/getting-started/pricing#deduplication). The window resets at midnight UTC (5:30 AM IST). Deduplication is best effort, so repeated reads can occasionally incur another charge. Set a spending limit in the X Developer Console.
@@ -240,33 +240,32 @@ Estimates from December 2026 list prices. Check [X pricing](https://docs.x.com/x
 | Place | What it holds |
 | --- | --- |
 | Notion | Saved posts: text, author, links, topics, media links and thread replies |
-| D1 | X access tokens, IDs of recent bookmarks, the last status, budget totals and older posts waiting for import. Encrypted with `VAULT_KEY`, except a lock timestamp and entry names. |
+| D1 | X access tokens, IDs of recent bookmarks, the last status and posts waiting to be saved. Encrypted with `VAULT_KEY`, except a lock timestamp and entry names. |
 | Worker secrets | The five [runtime secrets](#runtime-secrets) |
 | Cloudflare logs | Counts, error codes and the IDs of posts saved as links only. No post text or tokens. |
 | Workers AI | Receives post text, image descriptions and some thread replies to write a title |
-| GitHub | Code and the four deployment secrets. No bookmarks. |
+| GitHub | Code and the five deployment secrets. No bookmarks. |
 
 Photos and videos stay on X and are linked, not copied. Anyone with access to the Notion database can read the saved posts. To remove everything, delete the Worker, the D1 database and the Notion pages, then revoke the app in your X account settings.
 
 ### Adjust it for your account
 
-- **Optional features** — change `promoEnd` and `caps` in [worker.mjs](worker.mjs) as described in [step 5](#5-create-your-repository). The default date is in the past, which keeps them off. Before running the sync simulations with fixed values, the tests check the actual settings. Use a valid timestamp for `promoEnd` and a non-negative safe integer in thousandths of a dollar for each budget (`history`, `media`, `authors`, `threads`). Past dates and zero budgets are valid.
-- **Schedule** — edit `crons` in [wrangler.jsonc](wrangler.jsonc). Times are in UTC. More runs mean more X charges.
-- **Time zone** — the daily history limit resets at midnight IST. The offset is `19800000` milliseconds in `worker.mjs`, used twice.
+- **Schedule** — edit `crons` in [wrangler.jsonc](wrangler.jsonc). Times are in UTC. More runs import older bookmarks sooner and spend X credits faster.
+- **Posts per run** — change `RUN_POSTS` in [worker.mjs](worker.mjs). Lower it if Cloudflare stops runs for using too much computing time. To raise it, you need the Workers Paid plan. Raise `RUN_CALLS` as well, allowing five calls per post, plus 20.
 - **Pausing** — remove the cron from the configuration as well as any active trigger in Cloudflare.
 
 Invocation logs stay off because OAuth callback URLs can include sign-in codes.
 
 ## Troubleshooting
 
-- **Sync busy or skipped** — another run holds the lock. Keep the page open during a manual sync. Interrupted work can hold the lock for up to 15 minutes. Check **Status** before retrying.
+- **Sync busy** — another run is still working. Keep the page open during a manual sync. Interrupted work can hold the lock for up to 15 minutes. Check **Status** before retrying.
 - **Missing admin key** — scheduled imports continue. Check the password manager for the original key. Cloudflare hides saved secret values. Keep the existing encryption key intact.
-- **Missing bookmarks** — a normal scan reads one page of up to 10 posts. Moved or removed bookmarks can increase this to three pages. Up to 12 new candidates are processed per run. Re-saving a full page in exactly the old order can hide a new post below it. Posts below the last known bookmark may also be treated as older history.
-- **Incomplete X response** — inaccessible or deleted posts may be skipped. Other incomplete scans can stop the sync. A flagged incomplete history page waits until the next IST day before retrying.
+- **Missing bookmarks** — select **Check all bookmarks again** on the Worker homepage. The next runs go through your whole list and save what is missing in Notion, marked **Historical**. Saved posts are skipped, but reading the list uses X credits. The Worker also does this by itself if it no longer recognizes any of your latest bookmarks. X decides how far back the list goes. Developers report a limit of about 800 bookmarks, sometimes fewer.
+- **Status is stuck on an old time** — Cloudflare may be stopping runs before they finish. Look for CPU limit errors in the Worker's **Cron events** and logs, then lower the number of [posts per run](#adjust-it-for-your-account). Saved posts are not repeated.
+- **Older bookmarks paused** — X or Notion returned an error. New bookmarks still sync and the import tries again in the next run.
+- **Incomplete X response** — inaccessible or deleted posts may be skipped. Other incomplete responses stop the run, and a later one tries again.
 - **Notion rejects a post** — the Worker can retry without images, then fall back to a link-only page. If that fails, check the integration’s access and database schema.
 - **Authentication errors** — check the OAuth app settings and reconnect the same X account. Keep callback URLs, D1 dumps and secrets out of logs and issues.
-
-**Checkpoint reset is a last resort.** If there is no overlap with recent bookmarks, check for removals or a backlog beyond the 30-post scan window. Save missed posts manually before using **Reset checkpoint** with the confirmation box. The next run establishes a fresh baseline and skips the unsaved backlog.
 
 ## License
 

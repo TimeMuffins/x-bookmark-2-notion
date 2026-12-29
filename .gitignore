@@ -5,6 +5,7 @@
 .wrangler/
 wrangler.toml
 worker.local.mjs
+wrangler.local.jsonc
 node_modules/
 *.log
 *.sqlite*
