@@ -171,12 +171,13 @@ The deployment only checks `ADMIN_KEY`, `VAULT_KEY` and `WORKER_ORIGIN`. If one 
 
 You can do this step in the browser.
 
-1. On this repository's GitHub page, select **Use this template → Create a new repository**. Private or public both work, because your settings stay in repository secrets. Do not fork it, because forks start with GitHub Actions turned off.
-2. In your new repository, add the five [repository secrets](#deployment-settings) under **Settings → Secrets and variables → Actions**.
-3. Leave the placeholders in `worker.mjs` and `wrangler.jsonc` alone. The workflow fills them in from your repository secrets.
-4. [Protect `main`](#change-and-deploy), because every push to it deploys.
+1. On this repository's GitHub page, select **Fork → Create fork**. Your fork is public, but your settings stay in repository secrets.
+2. Open the **Actions** tab of your fork and turn on workflows. GitHub turns them off in new forks.
+3. In your fork, add the five [repository secrets](#deployment-settings) under **Settings → Secrets and variables → Actions**.
+4. Leave the placeholders in `worker.mjs` and `wrangler.jsonc` alone. The workflow fills them in from your repository secrets.
+5. [Protect `main`](#change-and-deploy), because every push to it deploys.
 
-The first deployment starts when GitHub creates the repository and fails, because the secrets are not there yet. That is expected.
+When you open a pull request later, GitHub may suggest this original repository as the target. Choose your own fork instead.
 
 ### 6. Deploy for the first time
 
