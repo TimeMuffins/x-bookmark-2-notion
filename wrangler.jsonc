@@ -17,8 +17,8 @@
   },
   "triggers": {
     "crons": [
-      // Every 15 minutes.
-      "*/15 * * * *"
+      // Every 3 hours, on the hour, in UTC.
+      "0 */3 * * *"
     ]
   },
   "observability": {
